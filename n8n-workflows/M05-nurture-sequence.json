@@ -1,0 +1,486 @@
+{
+  "name": "MEDICO: Non-Booking Nurture (5-touch)",
+  "nodes": [
+    {
+      "id": "schedule-trigger",
+      "name": "Daily 10AM PT (6PM UTC)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 18 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fetch-nurture-candidates",
+      "name": "Fetch New Lead + Contacted Opportunities",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "pipeline_id", "value": "{{$env.MEDICO_GHL_PIPELINE_ID}}" },
+            { "name": "location_id", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "filter-nurture-eligible",
+      "name": "Filter Nurture-Eligible Contacts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const opportunities = $input.first().json.opportunities || [];\nconst now = Date.now();\nconst twentyFourHours = 24 * 60 * 60 * 1000;\n\nconst newLeadStageId = '{{$env.MEDICO_NEW_LEAD_STAGE_ID}}';\nconst contactedStageId = '{{$env.MEDICO_CONTACTED_STAGE_ID}}';\nconst eligibleStages = [newLeadStageId, contactedStageId];\n\nconst eligible = opportunities.filter(opp => {\n  // Must be in New Lead or Contacted stage\n  if (!eligibleStages.includes(opp.pipelineStageId)) return false;\n  // Must be created more than 24h ago\n  const created = new Date(opp.dateAdded || opp.createdAt).getTime();\n  if ((now - created) < twentyFourHours) return false;\n  // Must NOT already have medico-nurture tag (completed sequence)\n  const tags = opp.contact?.tags || [];\n  if (tags.includes('medico-nurture')) return false;\n  return true;\n});\n\nreturn eligible.map(opp => {\n  const contact = opp.contact || {};\n  const customFields = contact.customFields || opp.customFields || {};\n  const nurtureStage = customFields.nurture_stage || '';\n  const clinicType = customFields.clinic_type || 'medical';\n  const clinicTypeAdj = clinicType.charAt(0).toUpperCase() + clinicType.slice(1);\n  const province = customFields.province || contact.state || 'your province';\n  const count = clinicType === 'dental' ? '50' : clinicType === 'veterinary' ? '30' : '75';\n\n  let nurtureDay = 1;\n  if (nurtureStage === 'Day 2') nurtureDay = 2;\n  else if (nurtureStage === 'Day 3') nurtureDay = 3;\n  else if (nurtureStage === 'Day 4') nurtureDay = 4;\n  else if (nurtureStage === 'Day 5') nurtureDay = 5;\n  else if (nurtureStage === 'Complete') nurtureDay = 0;\n\n  return {\n    json: {\n      contactId: contact.id || opp.contactId,\n      firstName: contact.firstName || contact.name || '',\n      lastName: contact.lastName || '',\n      email: contact.email || '',\n      phone: contact.phone || '',\n      clinicType,\n      clinicTypeAdj,\n      province,\n      count,\n      nurtureDay,\n      nurtureStage,\n      opportunityId: opp.id\n    }\n  };\n}).filter(item => item.json.nurtureDay > 0);"
+      }
+    },
+    {
+      "id": "check-has-contacts",
+      "name": "Has Eligible Contacts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "check-count",
+              "leftValue": "={{ $input.all().length }}",
+              "rightValue": "0",
+              "operator": { "type": "number", "operation": "gt" }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "split-batches",
+      "name": "Process Each Contact",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [1120, 200],
+      "parameters": {
+        "batchSize": 1
+      }
+    },
+    {
+      "id": "switch-nurture-day",
+      "name": "Which Nurture Day?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [1340, 200],
+      "parameters": {
+        "rules": {
+          "rules": [
+            {
+              "outputKey": "Day 1",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.nurtureDay }}",
+                    "rightValue": 1,
+                    "operator": { "type": "number", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "Day 2",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.nurtureDay }}",
+                    "rightValue": 2,
+                    "operator": { "type": "number", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "Day 3",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.nurtureDay }}",
+                    "rightValue": 3,
+                    "operator": { "type": "number", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "Day 4",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.nurtureDay }}",
+                    "rightValue": 4,
+                    "operator": { "type": "number", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "Day 5",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.nurtureDay }}",
+                    "rightValue": 5,
+                    "operator": { "type": "number", "operation": "equals" }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "day1-email",
+      "name": "Day 1: Educational Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1600, -100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"subject\": \"3 things every {{ $json.clinicTypeAdj }} owner gets wrong when building a clinic\",\n  \"html\": \"<p>Hi {{ $json.firstName }},</p><p>After building dozens of {{ $json.clinicType }} clinics across Canada, we see the same 3 mistakes over and over:</p><h3>1. Underestimating permit timelines</h3><p>Most {{ $json.clinicType }} clinic builds require specialized permits that take <strong>4\\u201312 weeks</strong> to process. Many owners don't factor this in and end up paying rent on an empty space for months.</p><h3>2. Hiring a general contractor instead of a specialist</h3><p>A {{ $json.clinicType }} clinic isn't a regular office buildout. You need someone who understands infection control zones, equipment rough-ins, ventilation requirements, and {{ $json.clinicType }}-specific building codes. A general contractor will learn on your dime.</p><h3>3. Not planning for equipment early enough</h3><p>Your equipment choices directly impact your floor plan, plumbing, electrical, and HVAC. If you finalize your space design before selecting equipment, you'll pay for costly change orders later.</p><p>The good news? All three are avoidable with the right build partner.</p><p>If you're in the early stages of planning your {{ $json.clinicType }} clinic, we'd love to share how we help owners avoid these pitfalls.</p><p><a href='{{$env.MEDICO_BOOKING_LINK}}'>Book a 15-minute planning call with Rochelle</a></p><p>Talk soon,<br>Team Medico Construction</p>\",\n  \"emailFrom\": \"{{$env.MEDICO_FROM_EMAIL}}\"\n}"
+      }
+    },
+    {
+      "id": "day1-update",
+      "name": "Day 1: Update to Day 2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1840, -100],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"customFields\": [\n    {\n      \"key\": \"contact.nurture_stage\",\n      \"value\": \"Day 2\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "day2-sms",
+      "name": "Day 2: Personal SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1600, 50],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"message\": \"Hi {{ $json.firstName }}, Rochelle here from Team Medico. Quick question \\u2014 have you secured a space for your {{ $json.clinicType }} project yet? That's usually step 1 and we can help you evaluate it. Reply or call: 604-725-5505\"\n}"
+      }
+    },
+    {
+      "id": "day2-update",
+      "name": "Day 2: Update to Day 3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1840, 50],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"customFields\": [\n    {\n      \"key\": \"contact.nurture_stage\",\n      \"value\": \"Day 3\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "day3-email",
+      "name": "Day 3: Case Study Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1600, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"subject\": \"How a {{ $json.clinicType }} clinic in {{ $json.province }} went from empty shell to opening day\",\n  \"html\": \"<p>Hi {{ $json.firstName }},</p><p>I wanted to share a quick story about a {{ $json.clinicType }} clinic we recently completed in {{ $json.province }}.</p><h3>The Challenge</h3><p>The owner had signed a lease but was overwhelmed by the buildout process. They'd gotten quotes from 3 general contractors, none of whom had {{ $json.clinicType }} clinic experience. Timelines ranged from 4\\u20138 months with vague scope.</p><h3>What We Did</h3><p>We took over the entire process \\u2014 from space evaluation to design, permits, construction, and equipment coordination. Because we specialize in {{ $json.clinicType }} clinics, we already knew the code requirements, the optimal layouts, and the common pitfalls.</p><h3>The Result</h3><p>The clinic was completed <strong>on time and on budget</strong>. The owner went from an empty shell to seeing patients in under 16 weeks \\u2014 and told us the process was \\u2018surprisingly stress-free.\\u2019</p><p>Every project is different, but the fundamentals are the same: specialist knowledge saves time, money, and headaches.</p><p>If you're thinking about your own {{ $json.clinicType }} clinic build, I'd love to walk you through our process.</p><p><a href='{{$env.MEDICO_BOOKING_LINK}}'>Book a free planning call</a></p><p>Best,<br>Team Medico Construction</p>\",\n  \"emailFrom\": \"{{$env.MEDICO_FROM_EMAIL}}\"\n}"
+      }
+    },
+    {
+      "id": "day3-update",
+      "name": "Day 3: Update to Day 4",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1840, 200],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"customFields\": [\n    {\n      \"key\": \"contact.nurture_stage\",\n      \"value\": \"Day 4\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "day4-sms",
+      "name": "Day 4: Social Proof SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1600, 350],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"message\": \"Hi {{ $json.firstName }}, did you know we've built {{ $json.count }}+ {{ $json.clinicType }} clinics? The #1 mistake owners make is underestimating permit timelines. Want to chat about yours? {{$env.MEDICO_BOOKING_LINK}} - Team Medico\"\n}"
+      }
+    },
+    {
+      "id": "day4-update",
+      "name": "Day 4: Update to Day 5",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1840, 350],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"customFields\": [\n    {\n      \"key\": \"contact.nurture_stage\",\n      \"value\": \"Day 5\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "day5-email",
+      "name": "Day 5: Breakup Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1600, 500],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"subject\": \"Last email from us, {{ $json.firstName }}\",\n  \"html\": \"<p>Hi {{ $json.firstName }},</p><p>I've reached out a few times and haven't heard back, so I don't want to be a pest.</p><p>Building a {{ $json.clinicType }} clinic is a big decision, and I completely understand if the timing isn't right or you've gone in a different direction.</p><p>We'll step back for now, but when you're ready to move forward with your clinic build, we'll be here.</p><p>You can always:</p><ul><li>Call Rochelle directly at <strong>604-725-5505</strong></li><li>Reply to this email</li><li>Follow our work on Instagram: <a href='https://instagram.com/team.medico'>@team.medico</a></li></ul><p>Wishing you the best with your {{ $json.clinicType }} clinic plans.</p><p>Warm regards,<br>Team Medico Construction</p>\",\n  \"emailFrom\": \"{{$env.MEDICO_FROM_EMAIL}}\"\n}"
+      }
+    },
+    {
+      "id": "day5-update",
+      "name": "Day 5: Update to Complete",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1840, 500],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"customFields\": [\n    {\n      \"key\": \"contact.nurture_stage\",\n      \"value\": \"Complete\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "day5-add-tag",
+      "name": "Day 5: Add Nurture Complete Tag",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2080, 500],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"tags\": [\"medico-nurture\"]\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Daily 10AM PT (6PM UTC)": {
+      "main": [[{ "node": "Fetch New Lead + Contacted Opportunities", "type": "main", "index": 0 }]]
+    },
+    "Fetch New Lead + Contacted Opportunities": {
+      "main": [[{ "node": "Filter Nurture-Eligible Contacts", "type": "main", "index": 0 }]]
+    },
+    "Filter Nurture-Eligible Contacts": {
+      "main": [[{ "node": "Has Eligible Contacts?", "type": "main", "index": 0 }]]
+    },
+    "Has Eligible Contacts?": {
+      "main": [
+        [{ "node": "Process Each Contact", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Process Each Contact": {
+      "main": [
+        [{ "node": "Which Nurture Day?", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Which Nurture Day?": {
+      "main": [
+        [{ "node": "Day 1: Educational Email", "type": "main", "index": 0 }],
+        [{ "node": "Day 2: Personal SMS", "type": "main", "index": 0 }],
+        [{ "node": "Day 3: Case Study Email", "type": "main", "index": 0 }],
+        [{ "node": "Day 4: Social Proof SMS", "type": "main", "index": 0 }],
+        [{ "node": "Day 5: Breakup Email", "type": "main", "index": 0 }]
+      ]
+    },
+    "Day 1: Educational Email": {
+      "main": [[{ "node": "Day 1: Update to Day 2", "type": "main", "index": 0 }]]
+    },
+    "Day 1: Update to Day 2": {
+      "main": [[{ "node": "Process Each Contact", "type": "main", "index": 0 }]]
+    },
+    "Day 2: Personal SMS": {
+      "main": [[{ "node": "Day 2: Update to Day 3", "type": "main", "index": 0 }]]
+    },
+    "Day 2: Update to Day 3": {
+      "main": [[{ "node": "Process Each Contact", "type": "main", "index": 0 }]]
+    },
+    "Day 3: Case Study Email": {
+      "main": [[{ "node": "Day 3: Update to Day 4", "type": "main", "index": 0 }]]
+    },
+    "Day 3: Update to Day 4": {
+      "main": [[{ "node": "Process Each Contact", "type": "main", "index": 0 }]]
+    },
+    "Day 4: Social Proof SMS": {
+      "main": [[{ "node": "Day 4: Update to Day 5", "type": "main", "index": 0 }]]
+    },
+    "Day 4: Update to Day 5": {
+      "main": [[{ "node": "Process Each Contact", "type": "main", "index": 0 }]]
+    },
+    "Day 5: Breakup Email": {
+      "main": [[{ "node": "Day 5: Update to Complete", "type": "main", "index": 0 }]]
+    },
+    "Day 5: Update to Complete": {
+      "main": [[{ "node": "Day 5: Add Nurture Complete Tag", "type": "main", "index": 0 }]]
+    },
+    "Day 5: Add Nurture Complete Tag": {
+      "main": [[{ "node": "Process Each Contact", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}

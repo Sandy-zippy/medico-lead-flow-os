@@ -1,0 +1,147 @@
+{
+  "name": "MEDICO: Signed Design > Monday.com Sync",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Signed Design Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "path": "medico-signed-design",
+        "httpMethod": "POST",
+        "responseMode": "lastNode"
+      },
+      "webhookId": "medico-signed-design"
+    },
+    {
+      "id": "set-contact-data",
+      "name": "Extract Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [460, 300],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            { "id": "contactId", "name": "contactId", "value": "={{ $json.body.contactId || $json.contactId }}", "type": "string" },
+            { "id": "firstName", "name": "firstName", "value": "={{ $json.body.firstName || $json.firstName || '' }}", "type": "string" },
+            { "id": "lastName", "name": "lastName", "value": "={{ $json.body.lastName || $json.lastName || '' }}", "type": "string" },
+            { "id": "email", "name": "email", "value": "={{ $json.body.email || $json.email || '' }}", "type": "string" },
+            { "id": "phone", "name": "phone", "value": "={{ $json.body.phone || $json.phone || '' }}", "type": "string" },
+            { "id": "clinicType", "name": "clinicType", "value": "={{ $json.body.customFields?.clinic_type || $json.clinic_type || '' }}", "type": "string" },
+            { "id": "city", "name": "city", "value": "={{ $json.body.city || $json.city || '' }}", "type": "string" },
+            { "id": "province", "name": "province", "value": "={{ $json.body.state || $json.province || '' }}", "type": "string" },
+            { "id": "sqft", "name": "sqft", "value": "={{ $json.body.customFields?.sqft || $json.sqft || '' }}", "type": "string" },
+            { "id": "leaseStatus", "name": "leaseStatus", "value": "={{ $json.body.customFields?.lease_status || $json.lease_status || '' }}", "type": "string" },
+            { "id": "timeline", "name": "timeline", "value": "={{ $json.body.customFields?.timeline || $json.timeline || '' }}", "type": "string" },
+            { "id": "budgetRange", "name": "budgetRange", "value": "={{ $json.body.customFields?.budget_range || $json.budget_range || '' }}", "type": "string" },
+            { "id": "opportunityId", "name": "opportunityId", "value": "={{ $json.body.opportunityId || $json.opportunityId || '' }}", "type": "string" },
+            { "id": "notes", "name": "notes", "value": "={{ $json.body.customFields?.notes || $json.notes || '' }}", "type": "string" },
+            { "id": "funnel", "name": "funnel", "value": "={{ $json.body.customFields?.lead_source || $json.lead_source || 'GHL' }}", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "create-monday-item",
+      "name": "Create Monday.com Item",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [680, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.monday.com/v2",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MONDAY_API_KEY}}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"mutation { create_item (board_id: {{$env.MONDAY_BOARD_ID}}, item_name: \\\"{{ $json.firstName }} {{ $json.lastName }} - {{ $json.clinicType }}\\\", column_values: \\\"{ \\\\\\\"status\\\\\\\": \\\\\\\"Design\\\\\\\", \\\\\\\"text\\\\\\\": \\\\\\\"{{ $json.clinicType }}\\\\\\\", \\\\\\\"text6\\\\\\\": \\\\\\\"{{ $json.city }}, {{ $json.province }}\\\\\\\", \\\\\\\"text7\\\\\\\": \\\\\\\"{{ $json.leaseStatus }}\\\\\\\", \\\\\\\"numbers\\\\\\\": {{ $json.sqft || 0 }}, \\\\\\\"email\\\\\\\": { \\\\\\\"email\\\\\\\": \\\\\\\"{{ $json.email }}\\\\\\\", \\\\\\\"text\\\\\\\": \\\\\\\"{{ $json.email }}\\\\\\\" }, \\\\\\\"phone\\\\\\\": { \\\\\\\"phone\\\\\\\": \\\\\\\"{{ $json.phone }}\\\\\\\", \\\\\\\"countryShortName\\\\\\\": \\\\\\\"CA\\\\\\\" }, \\\\\\\"long_text\\\\\\\": \\\\\\\"GHL Contact: {{ $json.contactId }}. Source: {{ $json.funnel }}. Budget: {{ $json.budgetRange }}. Timeline: {{ $json.timeline }}. Notes: {{ $json.notes }}\\\\\\\" }\\\") { id } }\"\n}"
+      }
+    },
+    {
+      "id": "extract-monday-id",
+      "name": "Extract Monday Item ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300],
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst mondayItemId = response.data?.create_item?.id || '';\nconst prevData = $('Extract Data').item.json;\nreturn [{ json: { ...prevData, mondayItemId } }];"
+      }
+    },
+    {
+      "id": "update-ghl-opportunity",
+      "name": "Update GHL Opportunity with Monday ID",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1120, 300],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/opportunities/{{ $json.opportunityId }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"customFields\": [\n    {\n      \"key\": \"opportunity.monday_item_id\",\n      \"value\": \"{{ $json.mondayItemId }}\"\n    }\n  ]\n}"
+      }
+    },
+    {
+      "id": "whatsapp-rochelle",
+      "name": "WhatsApp Alert to Rochelle",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1340, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"WhatsApp\",\n  \"contactId\": \"{{$env.MEDICO_ROCHELLE_CONTACT_ID}}\",\n  \"message\": \"SIGNED: {{ $json.firstName }} ({{ $json.clinicType }} in {{ $json.city }}) signed design contract! Monday.com item created: ID {{ $json.mondayItemId }}\"\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Signed Design Webhook": {
+      "main": [[{ "node": "Extract Data", "type": "main", "index": 0 }]]
+    },
+    "Extract Data": {
+      "main": [[{ "node": "Create Monday.com Item", "type": "main", "index": 0 }]]
+    },
+    "Create Monday.com Item": {
+      "main": [[{ "node": "Extract Monday Item ID", "type": "main", "index": 0 }]]
+    },
+    "Extract Monday Item ID": {
+      "main": [[{ "node": "Update GHL Opportunity with Monday ID", "type": "main", "index": 0 }]]
+    },
+    "Update GHL Opportunity with Monday ID": {
+      "main": [[{ "node": "WhatsApp Alert to Rochelle", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}

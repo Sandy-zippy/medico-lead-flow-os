@@ -1,0 +1,297 @@
+{
+  "name": "MEDICO: Speed-to-Lead Escalation",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Medico Speed-to-Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "path": "medico-speed-to-lead",
+        "httpMethod": "POST",
+        "responseMode": "lastNode"
+      },
+      "webhookId": "medico-speed-to-lead"
+    },
+    {
+      "id": "set-contact-data",
+      "name": "Extract Contact Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [460, 300],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            { "id": "contactId", "name": "contactId", "value": "={{ $json.body.contactId || $json.contactId }}", "type": "string" },
+            { "id": "firstName", "name": "firstName", "value": "={{ $json.body.firstName || $json.firstName || '' }}", "type": "string" },
+            { "id": "lastName", "name": "lastName", "value": "={{ $json.body.lastName || $json.lastName || '' }}", "type": "string" },
+            { "id": "phone", "name": "phone", "value": "={{ $json.body.phone || $json.phone || '' }}", "type": "string" },
+            { "id": "clinicType", "name": "clinicType", "value": "={{ $json.body.clinicType || $json.clinicType || '' }}", "type": "string" },
+            { "id": "city", "name": "city", "value": "={{ $json.body.city || $json.city || '' }}", "type": "string" },
+            { "id": "opportunityId", "name": "opportunityId", "value": "={{ $json.body.opportunityId || $json.opportunityId || '' }}", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wait-10-min",
+      "name": "Wait 10 Minutes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [680, 300],
+      "parameters": {
+        "amount": 10,
+        "unit": "minutes"
+      }
+    },
+    {
+      "id": "check-stage-10min",
+      "name": "Check Stage (10 min)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "pipeline_id", "value": "{{$env.MEDICO_GHL_PIPELINE_ID}}" },
+            { "name": "stage_id", "value": "MEDICO_NEW_LEAD_STAGE_ID" },
+            { "name": "location_id", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "code-check-10min",
+      "name": "Check Still New Lead (10 min)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 300],
+      "parameters": {
+        "jsCode": "const contactId = $('Extract Contact Data').item.json.contactId;\nconst opportunities = $input.first().json.opportunities || [];\nconst stillInStage = opportunities.some(opp => opp.contact && opp.contact.id === contactId);\nreturn [{ json: { ...($('Extract Contact Data').item.json), stillInStage } }];"
+      }
+    },
+    {
+      "id": "if-still-new-10min",
+      "name": "Still in New Lead? (10 min)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "check-still-new-10",
+              "leftValue": "={{ $json.stillInStage }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "whatsapp-rochelle-10min",
+      "name": "WhatsApp Rochelle (10 min)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1560, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{$env.MEDICO_ROCHELLE_CONTACT_ID}}\",\n  \"message\": \"URGENT: {{ $json.firstName }} ({{ $json.clinicType }} in {{ $json.city }}) submitted 10 min ago and hasn't been contacted. Phone: {{ $json.phone }}. Call NOW.\"\n}"
+      }
+    },
+    {
+      "id": "wait-20-min",
+      "name": "Wait 20 More Minutes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1780, 200],
+      "parameters": {
+        "amount": 20,
+        "unit": "minutes"
+      }
+    },
+    {
+      "id": "check-stage-30min",
+      "name": "Check Stage (30 min)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2000, 200],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "pipeline_id", "value": "{{$env.MEDICO_GHL_PIPELINE_ID}}" },
+            { "name": "stage_id", "value": "MEDICO_NEW_LEAD_STAGE_ID" },
+            { "name": "location_id", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "code-check-30min",
+      "name": "Check Still New Lead (30 min)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2220, 200],
+      "parameters": {
+        "jsCode": "const contactId = $('Extract Contact Data').item.json.contactId;\nconst opportunities = $input.first().json.opportunities || [];\nconst stillInStage = opportunities.some(opp => opp.contact && opp.contact.id === contactId);\nreturn [{ json: { ...($('Extract Contact Data').item.json), stillInStage } }];"
+      }
+    },
+    {
+      "id": "if-still-new-30min",
+      "name": "Still in New Lead? (30 min)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2440, 200],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "check-still-new-30",
+              "leftValue": "={{ $json.stillInStage }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "whatsapp-dal-escalation",
+      "name": "WhatsApp Dal (Escalation)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2660, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{$env.MEDICO_DAL_CONTACT_ID}}\",\n  \"message\": \"ESCALATION: {{ $json.firstName }} ({{ $json.clinicType }} in {{ $json.city }}) submitted 30 min ago. Rochelle hasn't made contact. Phone: {{ $json.phone }}. Please intervene.\"\n}"
+      }
+    },
+    {
+      "id": "whatsapp-rochelle-final",
+      "name": "WhatsApp Rochelle (Final Warning)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2880, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{$env.MEDICO_ROCHELLE_CONTACT_ID}}\",\n  \"message\": \"FINAL WARNING: {{ $json.firstName }} still not contacted after 30 min. Dal has been notified.\"\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Medico Speed-to-Lead Webhook": {
+      "main": [[{ "node": "Extract Contact Data", "type": "main", "index": 0 }]]
+    },
+    "Extract Contact Data": {
+      "main": [[{ "node": "Wait 10 Minutes", "type": "main", "index": 0 }]]
+    },
+    "Wait 10 Minutes": {
+      "main": [[{ "node": "Check Stage (10 min)", "type": "main", "index": 0 }]]
+    },
+    "Check Stage (10 min)": {
+      "main": [[{ "node": "Check Still New Lead (10 min)", "type": "main", "index": 0 }]]
+    },
+    "Check Still New Lead (10 min)": {
+      "main": [[{ "node": "Still in New Lead? (10 min)", "type": "main", "index": 0 }]]
+    },
+    "Still in New Lead? (10 min)": {
+      "main": [
+        [{ "node": "WhatsApp Rochelle (10 min)", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "WhatsApp Rochelle (10 min)": {
+      "main": [[{ "node": "Wait 20 More Minutes", "type": "main", "index": 0 }]]
+    },
+    "Wait 20 More Minutes": {
+      "main": [[{ "node": "Check Stage (30 min)", "type": "main", "index": 0 }]]
+    },
+    "Check Stage (30 min)": {
+      "main": [[{ "node": "Check Still New Lead (30 min)", "type": "main", "index": 0 }]]
+    },
+    "Check Still New Lead (30 min)": {
+      "main": [[{ "node": "Still in New Lead? (30 min)", "type": "main", "index": 0 }]]
+    },
+    "Still in New Lead? (30 min)": {
+      "main": [
+        [{ "node": "WhatsApp Dal (Escalation)", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "WhatsApp Dal (Escalation)": {
+      "main": [[{ "node": "WhatsApp Rochelle (Final Warning)", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}

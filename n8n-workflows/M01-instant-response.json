@@ -1,0 +1,293 @@
+{
+  "name": "MEDICO: New Lead - Instant Response",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Medico New Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "path": "medico-new-lead",
+        "httpMethod": "POST",
+        "responseMode": "lastNode"
+      },
+      "webhookId": "medico-new-lead"
+    },
+    {
+      "id": "set-contact-data",
+      "name": "Extract Contact Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [460, 300],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            { "id": "contactId", "name": "contactId", "value": "={{ $json.body.contactId || $json.contactId }}", "type": "string" },
+            { "id": "firstName", "name": "firstName", "value": "={{ $json.body.firstName || $json.firstName || '' }}", "type": "string" },
+            { "id": "lastName", "name": "lastName", "value": "={{ $json.body.lastName || $json.lastName || '' }}", "type": "string" },
+            { "id": "phone", "name": "phone", "value": "={{ $json.body.phone || $json.phone || '' }}", "type": "string" },
+            { "id": "email", "name": "email", "value": "={{ $json.body.email || $json.email || '' }}", "type": "string" },
+            { "id": "clinicType", "name": "clinicType", "value": "={{ $json.body.clinicType || $json.clinicType || '' }}", "type": "string" },
+            { "id": "city", "name": "city", "value": "={{ $json.body.city || $json.city || '' }}", "type": "string" },
+            { "id": "province", "name": "province", "value": "={{ $json.body.province || $json.province || '' }}", "type": "string" },
+            { "id": "sqft", "name": "sqft", "value": "={{ $json.body.sqft || $json.sqft || '' }}", "type": "string" },
+            { "id": "leaseStatus", "name": "leaseStatus", "value": "={{ $json.body.leaseStatus || $json.leaseStatus || '' }}", "type": "string" },
+            { "id": "timeline", "name": "timeline", "value": "={{ $json.body.timeline || $json.timeline || '' }}", "type": "string" },
+            { "id": "funnel", "name": "funnel", "value": "={{ $json.body.funnel || $json.funnel || '' }}", "type": "string" },
+            { "id": "utmSource", "name": "utmSource", "value": "={{ $json.body.utmSource || $json.utmSource || '' }}", "type": "string" },
+            { "id": "utmMedium", "name": "utmMedium", "value": "={{ $json.body.utmMedium || $json.utmMedium || '' }}", "type": "string" },
+            { "id": "utmCampaign", "name": "utmCampaign", "value": "={{ $json.body.utmCampaign || $json.utmCampaign || '' }}", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "detect-business-hours",
+      "name": "Detect Business Hours",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const now = new Date();\nconst options = { timeZone: 'America/Vancouver', hour: 'numeric', minute: 'numeric', weekday: 'short', hour12: false };\nconst formatter = new Intl.DateTimeFormat('en-US', options);\nconst parts = formatter.formatToParts(now);\nconst weekday = parts.find(p => p.type === 'weekday').value;\nconst hour = parseInt(parts.find(p => p.type === 'hour').value);\nconst minute = parseInt(parts.find(p => p.type === 'minute').value);\nconst weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];\nconst isWeekday = weekdays.includes(weekday);\nconst isBusinessHours = isWeekday && hour >= 9 && hour < 18;\nconst isAfterHours = !isBusinessHours;\nreturn [{ json: { ...$input.first().json, isBusinessHours, isAfterHours } }];"
+      }
+    },
+    {
+      "id": "if-business-hours",
+      "name": "Is Business Hours?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "check-business-hours",
+              "leftValue": "={{ $json.isBusinessHours }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "send-sms-business",
+      "name": "Send Welcome SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1120, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"message\": \"Hi {{ $json.firstName }}, thanks for reaching out to Team Medico! We specialize in {{ $json.clinicType }} clinic construction and received your request. Rochelle from our team will call you within 10 minutes. - Team Medico\"\n}"
+      }
+    },
+    {
+      "id": "send-email-business",
+      "name": "Send Welcome Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1340, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"subject\": \"We received your clinic project request, {{ $json.firstName }}\",\n  \"html\": \"<p>Hi {{ $json.firstName }},</p><p>Thank you for reaching out to <strong>Team Medico</strong>! We're excited to learn about your <strong>{{ $json.clinicType }}</strong> clinic project.</p><p>Here's what happens next:</p><ol><li><strong>Rochelle from our team will call you within 10 minutes</strong> to learn more about your project and answer any initial questions.</li><li>We'll schedule a detailed design consultation to walk through your vision, space requirements, and budget.</li><li>You'll receive a customized project proposal tailored to your clinic type and timeline.</li></ol><p>In the meantime, if you'd like to book a consultation directly, you can do so here:<br><a href='{{BOOKING_LINK}}'>Book a Clinic Design Consultation</a></p><p>We look forward to bringing your clinic vision to life!</p><p>Warm regards,<br><strong>Team Medico</strong><br>604-725-5505</p>\",\n  \"emailFrom\": \"info@medicoconstruction.com\"\n}"
+      }
+    },
+    {
+      "id": "send-sms-afterhours",
+      "name": "Send After-Hours SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1120, 500],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"message\": \"Hi {{ $json.firstName }}, thanks for reaching out to Team Medico! Our team operates Mon-Fri 9AM-6PM Pacific Time. Rochelle will call you first thing next business day. Book directly: {{BOOKING_LINK}} - Team Medico\"\n}"
+      }
+    },
+    {
+      "id": "send-email-afterhours",
+      "name": "Send After-Hours Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1340, 500],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"subject\": \"Thanks for reaching out -- we'll be in touch!\",\n  \"html\": \"<p>Hi {{ $json.firstName }},</p><p>Thank you for your interest in <strong>Team Medico</strong> for your <strong>{{ $json.clinicType }}</strong> clinic project!</p><p>You've reached us outside of our business hours (Mon-Fri, 9AM-6PM Pacific Time). Rochelle from our team will call you first thing next business day.</p><p>Can't wait? Book a consultation at a time that works for you:<br><a href='{{BOOKING_LINK}}'>Book a Clinic Design Consultation</a></p><p>We look forward to connecting with you soon!</p><p>Warm regards,<br><strong>Team Medico</strong><br>604-725-5505</p>\",\n  \"emailFrom\": \"info@medicoconstruction.com\"\n}"
+      }
+    },
+    {
+      "id": "add-afterhours-tag",
+      "name": "Add After-Hours Tag",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1560, 500],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\"after-hours-lead\"]\n}"
+      }
+    },
+    {
+      "id": "merge-branches",
+      "name": "Merge Branches",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [1780, 300],
+      "parameters": {
+        "mode": "chooseBranch",
+        "output": "input1"
+      }
+    },
+    {
+      "id": "whatsapp-alert-rochelle",
+      "name": "WhatsApp Alert to Rochelle",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2000, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{$env.MEDICO_ROCHELLE_CONTACT_ID}}\",\n  \"message\": \"{{ $('Detect Business Hours').item.json.isAfterHours ? '[AFTER HOURS] ' : '' }}NEW LEAD\\n\\nName: {{ $('Extract Contact Data').item.json.firstName }} {{ $('Extract Contact Data').item.json.lastName }}\\nClinic: {{ $('Extract Contact Data').item.json.clinicType }}\\nCity: {{ $('Extract Contact Data').item.json.city }}, {{ $('Extract Contact Data').item.json.province }}\\nPhone: {{ $('Extract Contact Data').item.json.phone }}\\nSource: {{ $('Extract Contact Data').item.json.funnel }}\\nSqft: {{ $('Extract Contact Data').item.json.sqft }}\\nLease: {{ $('Extract Contact Data').item.json.leaseStatus }}\\nTimeline: {{ $('Extract Contact Data').item.json.timeline }}\\n\\n{{ $('Detect Business Hours').item.json.isAfterHours ? 'Contact next business day 9AM' : 'CALL WITHIN 10 MINUTES!' }}\"\n}"
+      }
+    },
+    {
+      "id": "add-lead-tags",
+      "name": "Add Lead Tags",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2220, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $('Extract Contact Data').item.json.contactId }}/tags",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"tags\": [\"{{ $('Extract Contact Data').item.json.clinicType }}\", \"source-{{ $('Extract Contact Data').item.json.funnel }}\", \"new-lead\"]\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Medico New Lead Webhook": {
+      "main": [[{ "node": "Extract Contact Data", "type": "main", "index": 0 }]]
+    },
+    "Extract Contact Data": {
+      "main": [[{ "node": "Detect Business Hours", "type": "main", "index": 0 }]]
+    },
+    "Detect Business Hours": {
+      "main": [[{ "node": "Is Business Hours?", "type": "main", "index": 0 }]]
+    },
+    "Is Business Hours?": {
+      "main": [
+        [{ "node": "Send Welcome SMS", "type": "main", "index": 0 }],
+        [{ "node": "Send After-Hours SMS", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Welcome SMS": {
+      "main": [[{ "node": "Send Welcome Email", "type": "main", "index": 0 }]]
+    },
+    "Send Welcome Email": {
+      "main": [[{ "node": "Merge Branches", "type": "main", "index": 0 }]]
+    },
+    "Send After-Hours SMS": {
+      "main": [[{ "node": "Send After-Hours Email", "type": "main", "index": 0 }]]
+    },
+    "Send After-Hours Email": {
+      "main": [[{ "node": "Add After-Hours Tag", "type": "main", "index": 0 }]]
+    },
+    "Add After-Hours Tag": {
+      "main": [[{ "node": "Merge Branches", "type": "main", "index": 1 }]]
+    },
+    "Merge Branches": {
+      "main": [[{ "node": "WhatsApp Alert to Rochelle", "type": "main", "index": 0 }]]
+    },
+    "WhatsApp Alert to Rochelle": {
+      "main": [[{ "node": "Add Lead Tags", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}

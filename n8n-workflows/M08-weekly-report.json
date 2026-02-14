@@ -1,0 +1,137 @@
+{
+  "name": "MEDICO: Weekly Lead Report",
+  "nodes": [
+    {
+      "id": "schedule-trigger",
+      "name": "Friday 4PM PT (Sat 00:00 UTC)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 * * 6"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fetch-all-opportunities",
+      "name": "Get All Pipeline Opportunities",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "pipeline_id", "value": "{{$env.MEDICO_GHL_PIPELINE_ID}}" },
+            { "name": "location_id", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "generate-report-stats",
+      "name": "Generate Report Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const opportunities = $input.first().json.opportunities || [];\nconst now = new Date();\nconst weekAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);\n\n// Count by stage\nconst byStage = {};\nconst byClinicType = {};\nconst bySource = {};\nlet newThisWeek = 0;\nlet staleLeads = [];\n\nfor (const opp of opportunities) {\n  // By stage\n  const stage = opp.pipelineStageName || 'Unknown';\n  byStage[stage] = (byStage[stage] || 0) + 1;\n\n  // By clinic type\n  const clinicType = opp.customFields?.clinic_type || 'Unknown';\n  byClinicType[clinicType] = (byClinicType[clinicType] || 0) + 1;\n\n  // By source\n  const source = opp.customFields?.lead_source || 'Unknown';\n  bySource[source] = (bySource[source] || 0) + 1;\n\n  // New this week\n  if (new Date(opp.createdAt) >= weekAgo) newThisWeek++;\n\n  // Stale (in same stage > 7 days, not closed)\n  const lastUpdate = new Date(opp.updatedAt);\n  if ((now - lastUpdate) > 7 * 24 * 60 * 60 * 1000 &&\n      !['Signed \\u2014 Construction', 'Closed Lost'].includes(stage)) {\n    staleLeads.push({\n      name: opp.name || opp.contact?.name || 'Unknown',\n      stage,\n      daysSinceUpdate: Math.floor((now - lastUpdate) / (24 * 60 * 60 * 1000))\n    });\n  }\n}\n\nconst weekStart = weekAgo.toISOString().split('T')[0];\nconst weekEnd = now.toISOString().split('T')[0];\n\nreturn [{ json: {\n  total: opportunities.length,\n  newThisWeek,\n  byStage,\n  byClinicType,\n  bySource,\n  staleLeads,\n  staleCount: staleLeads.length,\n  weekStart,\n  weekEnd\n} }];"
+      }
+    },
+    {
+      "id": "format-report-html",
+      "name": "Format Report HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300],
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\n\nconst tableStyle = 'border-collapse: collapse; width: 100%; font-family: Arial, sans-serif; margin-bottom: 24px;';\nconst thStyle = 'background: #2c3e50; color: white; padding: 10px; text-align: left; border: 1px solid #ddd;';\nconst tdStyle = 'padding: 8px 10px; border: 1px solid #ddd;';\nconst altRow = 'background: #f8f9fa;';\n\n// Pipeline Summary Table\nlet stageRows = Object.entries(d.byStage).map(([stage, count], i) =>\n  `<tr${i % 2 ? ` style=\"${altRow}\"` : ''}><td style=\"${tdStyle}\">${stage}</td><td style=\"${tdStyle}\">${count}</td></tr>`\n).join('');\n\n// Clinic Type Table\nlet clinicRows = Object.entries(d.byClinicType).map(([type, count], i) =>\n  `<tr${i % 2 ? ` style=\"${altRow}\"` : ''}><td style=\"${tdStyle}\">${type}</td><td style=\"${tdStyle}\">${count}</td></tr>`\n).join('');\n\n// Source Table\nlet sourceRows = Object.entries(d.bySource).map(([source, count], i) =>\n  `<tr${i % 2 ? ` style=\"${altRow}\"` : ''}><td style=\"${tdStyle}\">${source}</td><td style=\"${tdStyle}\">${count}</td></tr>`\n).join('');\n\n// Stale Leads Table\nlet staleRows = '';\nif (d.staleLeads.length > 0) {\n  staleRows = d.staleLeads.map((lead, i) =>\n    `<tr${i % 2 ? ` style=\"${altRow}\"` : ''}><td style=\"${tdStyle}\">${lead.name}</td><td style=\"${tdStyle}\">${lead.stage}</td><td style=\"${tdStyle}; color: #e74c3c; font-weight: bold;\">${lead.daysSinceUpdate} days</td></tr>`\n  ).join('');\n} else {\n  staleRows = `<tr><td colspan=\"3\" style=\"${tdStyle} color: #27ae60;\">No stale leads this week!</td></tr>`;\n}\n\nconst html = `\n<div style=\"font-family: Arial, sans-serif; max-width: 700px; margin: 0 auto;\">\n  <div style=\"background: #2c3e50; color: white; padding: 20px; text-align: center;\">\n    <h1 style=\"margin: 0;\">Medico Construction</h1>\n    <h2 style=\"margin: 5px 0 0; font-weight: normal;\">Weekly Lead Report</h2>\n    <p style=\"margin: 5px 0 0; opacity: 0.8;\">Week of ${d.weekStart} to ${d.weekEnd}</p>\n  </div>\n\n  <div style=\"background: #ecf0f1; padding: 20px; display: flex; text-align: center;\">\n    <div style=\"flex: 1; padding: 10px;\">\n      <div style=\"font-size: 36px; font-weight: bold; color: #2c3e50;\">${d.total}</div>\n      <div style=\"color: #7f8c8d;\">Total Leads</div>\n    </div>\n    <div style=\"flex: 1; padding: 10px;\">\n      <div style=\"font-size: 36px; font-weight: bold; color: #27ae60;\">${d.newThisWeek}</div>\n      <div style=\"color: #7f8c8d;\">New This Week</div>\n    </div>\n    <div style=\"flex: 1; padding: 10px;\">\n      <div style=\"font-size: 36px; font-weight: bold; color: ${d.staleCount > 0 ? '#e74c3c' : '#27ae60'};\">${d.staleCount}</div>\n      <div style=\"color: #7f8c8d;\">Stale Leads</div>\n    </div>\n  </div>\n\n  <div style=\"padding: 20px;\">\n    <h3>Pipeline Summary</h3>\n    <table style=\"${tableStyle}\">\n      <tr><th style=\"${thStyle}\">Stage</th><th style=\"${thStyle}\">Count</th></tr>\n      ${stageRows}\n    </table>\n\n    <h3>By Clinic Type</h3>\n    <table style=\"${tableStyle}\">\n      <tr><th style=\"${thStyle}\">Clinic Type</th><th style=\"${thStyle}\">Count</th></tr>\n      ${clinicRows}\n    </table>\n\n    <h3>By Lead Source</h3>\n    <table style=\"${tableStyle}\">\n      <tr><th style=\"${thStyle}\">Source</th><th style=\"${thStyle}\">Count</th></tr>\n      ${sourceRows}\n    </table>\n\n    <h3>Stale Leads (7+ Days No Update)</h3>\n    <table style=\"${tableStyle}\">\n      <tr><th style=\"${thStyle}\">Name</th><th style=\"${thStyle}\">Stage</th><th style=\"${thStyle}\">Days Stale</th></tr>\n      ${staleRows}\n    </table>\n  </div>\n\n  <div style=\"background: #2c3e50; color: white; padding: 12px; text-align: center; font-size: 12px;\">\n    Auto-generated by Medico CRM Automation\n  </div>\n</div>\n`;\n\nreturn [{ json: { ...d, reportHtml: html } }];"
+      }
+    },
+    {
+      "id": "send-report-email",
+      "name": "Email Report to Dal + Sandy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1120, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{$env.MEDICO_DAL_CONTACT_ID}}\",\n  \"subject\": \"Medico Weekly Lead Report \\u2014 Week of {{ $json.weekStart }}\",\n  \"html\": \"{{ $json.reportHtml }}\",\n  \"emailFrom\": \"{{$env.MEDICO_FROM_EMAIL}}\",\n  \"emailCc\": [\"{{$env.MEDICO_SANDY_EMAIL}}\"]\n}"
+      }
+    },
+    {
+      "id": "whatsapp-dal-summary",
+      "name": "WhatsApp Summary to Dal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1340, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"WhatsApp\",\n  \"contactId\": \"{{$env.MEDICO_DAL_CONTACT_ID}}\",\n  \"message\": \"WEEKLY REPORT: {{ $json.total }} total leads, {{ $json.newThisWeek }} new this week. {{ $json.staleCount }} stale leads need attention. Full report emailed.\"\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Friday 4PM PT (Sat 00:00 UTC)": {
+      "main": [[{ "node": "Get All Pipeline Opportunities", "type": "main", "index": 0 }]]
+    },
+    "Get All Pipeline Opportunities": {
+      "main": [[{ "node": "Generate Report Stats", "type": "main", "index": 0 }]]
+    },
+    "Generate Report Stats": {
+      "main": [[{ "node": "Format Report HTML", "type": "main", "index": 0 }]]
+    },
+    "Format Report HTML": {
+      "main": [[{ "node": "Email Report to Dal + Sandy", "type": "main", "index": 0 }]]
+    },
+    "Email Report to Dal + Sandy": {
+      "main": [[{ "node": "WhatsApp Summary to Dal", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}

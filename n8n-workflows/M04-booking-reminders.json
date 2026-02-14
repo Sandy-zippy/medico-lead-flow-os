@@ -1,0 +1,481 @@
+{
+  "name": "MEDICO: Appointment Reminders + No-Show",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Medico Appointment Booked Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "path": "medico-appointment-booked",
+        "httpMethod": "POST",
+        "responseMode": "lastNode"
+      },
+      "webhookId": "medico-appointment-booked"
+    },
+    {
+      "id": "set-contact-data",
+      "name": "Extract Contact Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [460, 300],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            { "id": "contactId", "name": "contactId", "value": "={{ $json.body.contactId || $json.contactId }}", "type": "string" },
+            { "id": "firstName", "name": "firstName", "value": "={{ $json.body.firstName || $json.firstName || '' }}", "type": "string" },
+            { "id": "clinicType", "name": "clinicType", "value": "={{ $json.body.clinicType || $json.clinicType || '' }}", "type": "string" },
+            { "id": "phone", "name": "phone", "value": "={{ $json.body.phone || $json.phone || '' }}", "type": "string" },
+            { "id": "email", "name": "email", "value": "={{ $json.body.email || $json.email || '' }}", "type": "string" },
+            { "id": "appointmentTime", "name": "appointmentTime", "value": "={{ $json.body.appointmentTime || $json.appointmentTime || '' }}", "type": "string" },
+            { "id": "opportunityId", "name": "opportunityId", "value": "={{ $json.body.opportunityId || $json.opportunityId || '' }}", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "move-to-discovery-scheduled",
+      "name": "Move to Discovery Scheduled",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [680, 300],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/opportunities/{{ $json.opportunityId }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"pipelineStageId\": \"MEDICO_DISCOVERY_SCHEDULED_STAGE_ID\",\n  \"pipelineId\": \"{{$env.MEDICO_GHL_PIPELINE_ID}}\"\n}"
+      }
+    },
+    {
+      "id": "send-confirmation-email",
+      "name": "Send Confirmation Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{ $('Extract Contact Data').item.json.contactId }}\",\n  \"subject\": \"Your Clinic Design Consultation is Confirmed, {{ $('Extract Contact Data').item.json.firstName }}!\",\n  \"html\": \"<p>Hi {{ $('Extract Contact Data').item.json.firstName }},</p><p>Your clinic design consultation with <strong>Rochelle</strong> is confirmed for <strong>{{ $('Extract Contact Data').item.json.appointmentTime }} PT</strong>.</p><h3>What to Prepare:</h3><ul><li>Photos of your space (if available)</li><li>Lease terms and any landlord restrictions</li><li>Design inspiration (Pinterest boards, photos of clinics you love)</li><li>Budget range for your build-out</li></ul><h3>What We'll Cover:</h3><ol><li>Your clinic vision and patient experience goals</li><li>Space layout and workflow optimization</li><li>Timeline and phasing options</li><li>Budget breakdown and next steps</li></ol><p>If you need to reschedule, please call Rochelle directly at <strong>604-725-5505</strong>.</p><p>We look forward to bringing your {{ $('Extract Contact Data').item.json.clinicType }} clinic to life!</p><p>Warm regards,<br><strong>Team Medico</strong><br>604-725-5505</p>\",\n  \"emailFrom\": \"info@medicoconstruction.com\"\n}"
+      }
+    },
+    {
+      "id": "whatsapp-rochelle-booking",
+      "name": "WhatsApp Rochelle (Booking)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1120, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{$env.MEDICO_ROCHELLE_CONTACT_ID}}\",\n  \"message\": \"BOOKING CONFIRMED: {{ $('Extract Contact Data').item.json.firstName }} ({{ $('Extract Contact Data').item.json.clinicType }}) booked for {{ $('Extract Contact Data').item.json.appointmentTime }} PT. Prep: check lead notes in GHL.\"\n}"
+      }
+    },
+    {
+      "id": "code-calc-24h-delay",
+      "name": "Calculate 24h Before Delay",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 300],
+      "parameters": {
+        "jsCode": "const appointmentTime = $('Extract Contact Data').item.json.appointmentTime;\nconst apptDate = new Date(appointmentTime);\nconst now = new Date();\nconst twentyFourHoursBefore = new Date(apptDate.getTime() - 24 * 60 * 60 * 1000);\nlet delayMinutes = Math.max(0, Math.floor((twentyFourHoursBefore.getTime() - now.getTime()) / (60 * 1000)));\nreturn [{ json: { ...($('Extract Contact Data').item.json), delayMinutesTo24h: delayMinutes, appointmentTimestamp: apptDate.getTime() } }];"
+      }
+    },
+    {
+      "id": "wait-until-24h-before",
+      "name": "Wait Until 24h Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1560, 300],
+      "parameters": {
+        "amount": "={{ $json.delayMinutesTo24h }}",
+        "unit": "minutes"
+      }
+    },
+    {
+      "id": "send-24h-reminder-email",
+      "name": "Send 24h Reminder Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1780, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{ $('Extract Contact Data').item.json.contactId }}\",\n  \"subject\": \"Looking forward to our call tomorrow, {{ $('Extract Contact Data').item.json.firstName }}!\",\n  \"html\": \"<p>Hi {{ $('Extract Contact Data').item.json.firstName }},</p><p>Just a friendly reminder that your clinic design consultation with Rochelle is <strong>tomorrow</strong> at <strong>{{ $('Extract Contact Data').item.json.appointmentTime }} PT</strong>.</p><p>Quick reminder to have ready:</p><ul><li>Photos of your space</li><li>Lease terms</li><li>Design inspiration</li><li>Budget range</li></ul><p>If you need to reschedule, call Rochelle at <strong>604-725-5505</strong>.</p><p>See you tomorrow!</p><p><strong>Team Medico</strong></p>\",\n  \"emailFrom\": \"info@medicoconstruction.com\"\n}"
+      }
+    },
+    {
+      "id": "code-calc-1h-delay",
+      "name": "Calculate 1h Before Delay",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2000, 300],
+      "parameters": {
+        "jsCode": "const appointmentTimestamp = $('Calculate 24h Before Delay').item.json.appointmentTimestamp;\nconst now = new Date();\nconst oneHourBefore = new Date(appointmentTimestamp - 60 * 60 * 1000);\nlet delayMinutes = Math.max(0, Math.floor((oneHourBefore.getTime() - now.getTime()) / (60 * 1000)));\nreturn [{ json: { ...($('Extract Contact Data').item.json), delayMinutesTo1h: delayMinutes, appointmentTimestamp } }];"
+      }
+    },
+    {
+      "id": "wait-until-1h-before",
+      "name": "Wait Until 1h Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2220, 300],
+      "parameters": {
+        "amount": "={{ $json.delayMinutesTo1h }}",
+        "unit": "minutes"
+      }
+    },
+    {
+      "id": "send-1h-reminder-sms",
+      "name": "Send 1h Reminder SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2440, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{ $('Extract Contact Data').item.json.contactId }}\",\n  \"message\": \"Hi {{ $('Extract Contact Data').item.json.firstName }}, just a reminder about your clinic consultation with Rochelle in 1 hour. She'll call you at {{ $('Extract Contact Data').item.json.phone }}. - Team Medico\"\n}"
+      }
+    },
+    {
+      "id": "wait-30min-after",
+      "name": "Wait 30 Min After Appointment",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2660, 300],
+      "parameters": {
+        "amount": 90,
+        "unit": "minutes"
+      }
+    },
+    {
+      "id": "check-stage-noshow",
+      "name": "Check Stage (No-Show)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [2880, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "pipeline_id", "value": "{{$env.MEDICO_GHL_PIPELINE_ID}}" },
+            { "name": "stage_id", "value": "MEDICO_DISCOVERY_SCHEDULED_STAGE_ID" },
+            { "name": "location_id", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "code-check-noshow",
+      "name": "Check If No-Show",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3100, 300],
+      "parameters": {
+        "jsCode": "const contactId = $('Extract Contact Data').item.json.contactId;\nconst opportunities = $input.first().json.opportunities || [];\nconst stillInDiscoveryScheduled = opportunities.some(opp => opp.contact && opp.contact.id === contactId);\nreturn [{ json: { ...($('Extract Contact Data').item.json), isNoShow: stillInDiscoveryScheduled } }];"
+      }
+    },
+    {
+      "id": "if-noshow",
+      "name": "Was it a No-Show?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [3320, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "check-noshow",
+              "leftValue": "={{ $json.isNoShow }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "send-noshow-sms",
+      "name": "Send No-Show SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [3540, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"message\": \"Hi {{ $json.firstName }}, we tried reaching you for your clinic consultation today. No worries \\u2014 things come up! Reschedule here: {{BOOKING_LINK}} - Team Medico\"\n}"
+      }
+    },
+    {
+      "id": "whatsapp-rochelle-noshow",
+      "name": "WhatsApp Rochelle (No-Show)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [3760, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{$env.MEDICO_ROCHELLE_CONTACT_ID}}\",\n  \"message\": \"NO-SHOW: {{ $json.firstName }} missed their {{ $json.appointmentTime }} call. Auto-reschedule message sent.\"\n}"
+      }
+    },
+    {
+      "id": "wait-24h-noshow",
+      "name": "Wait 24 Hours (No-Show Follow-Up)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [3980, 200],
+      "parameters": {
+        "amount": 24,
+        "unit": "hours"
+      }
+    },
+    {
+      "id": "check-stage-noshow-24h",
+      "name": "Check Stage (24h After No-Show)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [4200, 200],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "pipeline_id", "value": "{{$env.MEDICO_GHL_PIPELINE_ID}}" },
+            { "name": "stage_id", "value": "MEDICO_DISCOVERY_SCHEDULED_STAGE_ID" },
+            { "name": "location_id", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "code-check-noshow-24h",
+      "name": "Check Still No Reschedule (24h)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [4420, 200],
+      "parameters": {
+        "jsCode": "const contactId = $('Extract Contact Data').item.json.contactId;\nconst opportunities = $input.first().json.opportunities || [];\nconst stillInDiscoveryScheduled = opportunities.some(opp => opp.contact && opp.contact.id === contactId);\nreturn [{ json: { ...($('Extract Contact Data').item.json), stillNoReschedule: stillInDiscoveryScheduled } }];"
+      }
+    },
+    {
+      "id": "if-still-no-reschedule",
+      "name": "Still No Reschedule?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [4640, 200],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "check-still-no-reschedule",
+              "leftValue": "={{ $json.stillNoReschedule }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "send-second-noshow-sms",
+      "name": "Send Second No-Show SMS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [4860, 100],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{ $json.contactId }}\",\n  \"message\": \"Hi {{ $json.firstName }}, still hoping to connect about your {{ $json.clinicType }} project. Book a new time: {{BOOKING_LINK}}. Or reply and we'll set something up. - Team Medico\"\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Medico Appointment Booked Webhook": {
+      "main": [[{ "node": "Extract Contact Data", "type": "main", "index": 0 }]]
+    },
+    "Extract Contact Data": {
+      "main": [[{ "node": "Move to Discovery Scheduled", "type": "main", "index": 0 }]]
+    },
+    "Move to Discovery Scheduled": {
+      "main": [[{ "node": "Send Confirmation Email", "type": "main", "index": 0 }]]
+    },
+    "Send Confirmation Email": {
+      "main": [[{ "node": "WhatsApp Rochelle (Booking)", "type": "main", "index": 0 }]]
+    },
+    "WhatsApp Rochelle (Booking)": {
+      "main": [[{ "node": "Calculate 24h Before Delay", "type": "main", "index": 0 }]]
+    },
+    "Calculate 24h Before Delay": {
+      "main": [[{ "node": "Wait Until 24h Before", "type": "main", "index": 0 }]]
+    },
+    "Wait Until 24h Before": {
+      "main": [[{ "node": "Send 24h Reminder Email", "type": "main", "index": 0 }]]
+    },
+    "Send 24h Reminder Email": {
+      "main": [[{ "node": "Calculate 1h Before Delay", "type": "main", "index": 0 }]]
+    },
+    "Calculate 1h Before Delay": {
+      "main": [[{ "node": "Wait Until 1h Before", "type": "main", "index": 0 }]]
+    },
+    "Wait Until 1h Before": {
+      "main": [[{ "node": "Send 1h Reminder SMS", "type": "main", "index": 0 }]]
+    },
+    "Send 1h Reminder SMS": {
+      "main": [[{ "node": "Wait 30 Min After Appointment", "type": "main", "index": 0 }]]
+    },
+    "Wait 30 Min After Appointment": {
+      "main": [[{ "node": "Check Stage (No-Show)", "type": "main", "index": 0 }]]
+    },
+    "Check Stage (No-Show)": {
+      "main": [[{ "node": "Check If No-Show", "type": "main", "index": 0 }]]
+    },
+    "Check If No-Show": {
+      "main": [[{ "node": "Was it a No-Show?", "type": "main", "index": 0 }]]
+    },
+    "Was it a No-Show?": {
+      "main": [
+        [{ "node": "Send No-Show SMS", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Send No-Show SMS": {
+      "main": [[{ "node": "WhatsApp Rochelle (No-Show)", "type": "main", "index": 0 }]]
+    },
+    "WhatsApp Rochelle (No-Show)": {
+      "main": [[{ "node": "Wait 24 Hours (No-Show Follow-Up)", "type": "main", "index": 0 }]]
+    },
+    "Wait 24 Hours (No-Show Follow-Up)": {
+      "main": [[{ "node": "Check Stage (24h After No-Show)", "type": "main", "index": 0 }]]
+    },
+    "Check Stage (24h After No-Show)": {
+      "main": [[{ "node": "Check Still No Reschedule (24h)", "type": "main", "index": 0 }]]
+    },
+    "Check Still No Reschedule (24h)": {
+      "main": [[{ "node": "Still No Reschedule?", "type": "main", "index": 0 }]]
+    },
+    "Still No Reschedule?": {
+      "main": [
+        [{ "node": "Send Second No-Show SMS", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}

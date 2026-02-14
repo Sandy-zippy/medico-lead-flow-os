@@ -1,0 +1,147 @@
+{
+  "name": "MEDICO: Signed Construction > JobThread",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Signed Construction Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "path": "medico-signed-construction",
+        "httpMethod": "POST",
+        "responseMode": "lastNode"
+      },
+      "webhookId": "medico-signed-construction"
+    },
+    {
+      "id": "set-contact-data",
+      "name": "Extract Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [460, 300],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            { "id": "contactId", "name": "contactId", "value": "={{ $json.body.contactId || $json.contactId }}", "type": "string" },
+            { "id": "firstName", "name": "firstName", "value": "={{ $json.body.firstName || $json.firstName || '' }}", "type": "string" },
+            { "id": "lastName", "name": "lastName", "value": "={{ $json.body.lastName || $json.lastName || '' }}", "type": "string" },
+            { "id": "email", "name": "email", "value": "={{ $json.body.email || $json.email || '' }}", "type": "string" },
+            { "id": "phone", "name": "phone", "value": "={{ $json.body.phone || $json.phone || '' }}", "type": "string" },
+            { "id": "clinicType", "name": "clinicType", "value": "={{ $json.body.customFields?.clinic_type || $json.clinic_type || '' }}", "type": "string" },
+            { "id": "city", "name": "city", "value": "={{ $json.body.city || $json.city || '' }}", "type": "string" },
+            { "id": "province", "name": "province", "value": "={{ $json.body.state || $json.province || '' }}", "type": "string" },
+            { "id": "sqft", "name": "sqft", "value": "={{ $json.body.customFields?.sqft || $json.sqft || '' }}", "type": "string" },
+            { "id": "budgetRange", "name": "budgetRange", "value": "={{ $json.body.customFields?.budget_range || $json.budget_range || '' }}", "type": "string" },
+            { "id": "designer", "name": "designer", "value": "={{ $json.body.customFields?.designer || $json.designer || '' }}", "type": "string" },
+            { "id": "engineer", "name": "engineer", "value": "={{ $json.body.customFields?.engineer || $json.engineer || '' }}", "type": "string" },
+            { "id": "mondayItemId", "name": "mondayItemId", "value": "={{ $json.body.customFields?.monday_item_id || $json.monday_item_id || '' }}", "type": "string" },
+            { "id": "opportunityId", "name": "opportunityId", "value": "={{ $json.body.opportunityId || $json.opportunityId || '' }}", "type": "string" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "format-project-details",
+      "name": "Format Project Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\n\nconst htmlTable = `\n<table style=\"border-collapse: collapse; width: 100%; font-family: Arial, sans-serif;\">\n  <tr style=\"background: #2c3e50; color: white;\">\n    <td colspan=\"2\" style=\"padding: 12px; font-size: 18px; font-weight: bold;\">NEW CONSTRUCTION PROJECT</td>\n  </tr>\n  <tr style=\"background: #ecf0f1;\"><td style=\"padding: 8px; font-weight: bold; width: 200px;\">Client Name</td><td style=\"padding: 8px;\">${d.firstName} ${d.lastName}</td></tr>\n  <tr><td style=\"padding: 8px; font-weight: bold;\">Email</td><td style=\"padding: 8px;\">${d.email}</td></tr>\n  <tr style=\"background: #ecf0f1;\"><td style=\"padding: 8px; font-weight: bold;\">Phone</td><td style=\"padding: 8px;\">${d.phone}</td></tr>\n  <tr><td style=\"padding: 8px; font-weight: bold;\">Clinic Type</td><td style=\"padding: 8px;\">${d.clinicType}</td></tr>\n  <tr style=\"background: #ecf0f1;\"><td style=\"padding: 8px; font-weight: bold;\">City</td><td style=\"padding: 8px;\">${d.city}</td></tr>\n  <tr><td style=\"padding: 8px; font-weight: bold;\">Province</td><td style=\"padding: 8px;\">${d.province}</td></tr>\n  <tr style=\"background: #ecf0f1;\"><td style=\"padding: 8px; font-weight: bold;\">Square Footage</td><td style=\"padding: 8px;\">${d.sqft} sqft</td></tr>\n  <tr><td style=\"padding: 8px; font-weight: bold;\">Budget Range</td><td style=\"padding: 8px;\">${d.budgetRange}</td></tr>\n  <tr style=\"background: #ecf0f1;\"><td style=\"padding: 8px; font-weight: bold;\">Designer</td><td style=\"padding: 8px;\">${d.designer || 'TBD'}</td></tr>\n  <tr><td style=\"padding: 8px; font-weight: bold;\">Engineer</td><td style=\"padding: 8px;\">${d.engineer || 'TBD'}</td></tr>\n  <tr style=\"background: #ecf0f1;\"><td style=\"padding: 8px; font-weight: bold;\">GHL Contact ID</td><td style=\"padding: 8px;\">${d.contactId}</td></tr>\n  <tr><td style=\"padding: 8px; font-weight: bold;\">Monday Item ID</td><td style=\"padding: 8px;\">${d.mondayItemId || 'N/A'}</td></tr>\n</table>\n<br>\n<p style=\"font-weight: bold; color: #e74c3c;\">Please create this project in JobThread.</p>\n`;\n\nreturn [{ json: { ...d, htmlTable } }];"
+      }
+    },
+    {
+      "id": "send-notification-email",
+      "name": "Email Dal + Rochelle: Project Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [900, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"Email\",\n  \"contactId\": \"{{$env.MEDICO_DAL_CONTACT_ID}}\",\n  \"subject\": \"NEW PROJECT: {{ $json.firstName }} {{ $json.lastName }} - {{ $json.clinicType }} in {{ $json.city }}\",\n  \"html\": \"{{ $json.htmlTable }}\",\n  \"emailFrom\": \"{{$env.MEDICO_FROM_EMAIL}}\",\n  \"emailCc\": [\"{{$env.MEDICO_ROCHELLE_EMAIL}}\"]\n}"
+      }
+    },
+    {
+      "id": "whatsapp-dal",
+      "name": "WhatsApp Alert to Dal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1120, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"WhatsApp\",\n  \"contactId\": \"{{$env.MEDICO_DAL_CONTACT_ID}}\",\n  \"message\": \"CONSTRUCTION SIGNED! {{ $json.firstName }} ({{ $json.clinicType }}, {{ $json.city }}, {{ $json.sqft }} sqft). Create JobThread project. All details emailed.\"\n}"
+      }
+    },
+    {
+      "id": "add-construction-tag",
+      "name": "Add Construction Signed Tag",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1340, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"tags\": [\"medico-signed-construction\"]\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Signed Construction Webhook": {
+      "main": [[{ "node": "Extract Data", "type": "main", "index": 0 }]]
+    },
+    "Extract Data": {
+      "main": [[{ "node": "Format Project Details", "type": "main", "index": 0 }]]
+    },
+    "Format Project Details": {
+      "main": [[{ "node": "Email Dal + Rochelle: Project Details", "type": "main", "index": 0 }]]
+    },
+    "Email Dal + Rochelle: Project Details": {
+      "main": [[{ "node": "WhatsApp Alert to Dal", "type": "main", "index": 0 }]]
+    },
+    "WhatsApp Alert to Dal": {
+      "main": [[{ "node": "Add Construction Signed Tag", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}

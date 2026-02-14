@@ -1,0 +1,156 @@
+{
+  "name": "MEDICO: After-Hours Morning Reminder",
+  "nodes": [
+    {
+      "id": "schedule-trigger",
+      "name": "Daily 9AM PT (Mon-Fri)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 17 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fetch-afterhours-leads",
+      "name": "Fetch After-Hours New Leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/contacts/",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "locationId", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" },
+            { "name": "query", "value": "after-hours-lead" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fetch-new-lead-opps",
+      "name": "Fetch New Lead Opportunities",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [680, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "pipeline_id", "value": "{{$env.MEDICO_GHL_PIPELINE_ID}}" },
+            { "name": "stage_id", "value": "MEDICO_NEW_LEAD_STAGE_ID" },
+            { "name": "location_id", "value": "{{$env.MEDICO_GHL_LOCATION_ID}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "code-format-leads",
+      "name": "Format After-Hours Lead List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300],
+      "parameters": {
+        "jsCode": "const contacts = $('Fetch After-Hours New Leads').first().json.contacts || [];\nconst opportunities = $input.first().json.opportunities || [];\n\n// Get contact IDs that are still in New Lead stage\nconst newLeadContactIds = new Set(\n  opportunities\n    .filter(opp => opp.contact && opp.contact.id)\n    .map(opp => opp.contact.id)\n);\n\n// Filter after-hours contacts that are still in New Lead\nconst afterHoursLeads = contacts.filter(c => {\n  const tags = (c.tags || []).map(t => typeof t === 'string' ? t : t.name || '');\n  return tags.includes('after-hours-lead') && newLeadContactIds.has(c.id);\n});\n\nconst count = afterHoursLeads.length;\nlet leadList = '';\n\nafterHoursLeads.forEach((lead, i) => {\n  const name = [lead.firstName, lead.lastName].filter(Boolean).join(' ');\n  const clinicType = lead.customFields?.clinicType || lead.clinicType || 'N/A';\n  const city = lead.city || lead.customFields?.city || 'N/A';\n  const phone = lead.phone || 'N/A';\n  leadList += `${i + 1}. ${name} - ${clinicType} - ${city} - ${phone}\\n`;\n});\n\nreturn [{ json: { count, leadList, hasLeads: count > 0 } }];"
+      }
+    },
+    {
+      "id": "if-any-leads",
+      "name": "Any After-Hours Leads?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1120, 300],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "check-has-leads",
+              "leftValue": "={{ $json.hasLeads }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "whatsapp-rochelle-morning",
+      "name": "WhatsApp Rochelle (Morning Brief)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1340, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/conversations/messages",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{$env.MEDICO_GHL_API_KEY}}" },
+            { "name": "Version", "value": "2021-07-28" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"SMS\",\n  \"contactId\": \"{{$env.MEDICO_ROCHELLE_CONTACT_ID}}\",\n  \"message\": \"GOOD MORNING \\u2014 You have {{ $json.count }} after-hours leads to contact today:\\n\\n{{ $json.leadList }}\\nPlease contact each lead and update their stage in GHL.\"\n}"
+      }
+    }
+  ],
+  "connections": {
+    "Daily 9AM PT (Mon-Fri)": {
+      "main": [[{ "node": "Fetch After-Hours New Leads", "type": "main", "index": 0 }]]
+    },
+    "Fetch After-Hours New Leads": {
+      "main": [[{ "node": "Fetch New Lead Opportunities", "type": "main", "index": 0 }]]
+    },
+    "Fetch New Lead Opportunities": {
+      "main": [[{ "node": "Format After-Hours Lead List", "type": "main", "index": 0 }]]
+    },
+    "Format After-Hours Lead List": {
+      "main": [[{ "node": "Any After-Hours Leads?", "type": "main", "index": 0 }]]
+    },
+    "Any After-Hours Leads?": {
+      "main": [
+        [{ "node": "WhatsApp Rochelle (Morning Brief)", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [{ "name": "medico-automations" }],
+  "triggerCount": 1
+}
